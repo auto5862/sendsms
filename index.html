@@ -2,67 +2,205 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>문자 발송 프로그램</title>
-  <link href="https://cdn.jsdelivr.net/npm/@picocss/pico@1/css/pico.min.css" rel="stylesheet">
+  
+  <!-- Resource hints for better performance -->
+  <link rel="dns-prefetch" href="//cdn.jsdelivr.net">
+  <link rel="preconnect" href="//cdn.jsdelivr.net" crossorigin>
+  
+  <!-- Critical CSS inlined for faster initial render -->
+  <style>
+    /* Critical CSS - minimal styles for above-the-fold content */
+    * { box-sizing: border-box; }
+    body { 
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      margin: 0; 
+      padding: 1rem; 
+      background: #f8f9fa;
+      line-height: 1.5;
+    }
+    .container { 
+      max-width: 600px; 
+      margin: 0 auto; 
+      background: white;
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+      padding: 2rem;
+    }
+    h1 { 
+      text-align: center; 
+      color: #333;
+      margin-bottom: 2rem;
+    }
+    input, textarea, button { 
+      width: 100%; 
+      padding: 0.75rem; 
+      margin-bottom: 1rem; 
+      border: 1px solid #ddd; 
+      border-radius: 4px;
+      font-size: 1rem;
+    }
+    button { 
+      background: #007bff; 
+      color: white; 
+      border: none; 
+      cursor: pointer;
+      transition: background-color 0.2s ease;
+    }
+    button:hover { background: #0056b3; }
+    button:disabled { 
+      background: #6c757d; 
+      cursor: not-allowed; 
+    }
+    #toast {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      padding: 1rem 1.5rem;
+      border-radius: 4px;
+      color: white;
+      font-weight: 500;
+      transform: translateX(400px);
+      transition: transform 0.3s ease;
+      z-index: 1000;
+    }
+    #toast.show {
+      transform: translateX(0);
+    }
+  </style>
+  
+  <!-- Non-critical CSS loaded asynchronously -->
+  <link rel="preload" href="https://cdn.jsdelivr.net/npm/@picocss/pico@1/css/pico.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@1/css/pico.min.css"></noscript>
 </head>
 <body>
 <main class="container">
   <div class="form-container">
-    <h1 style="text-align:center;">문자 보내기</h1>
+    <h1>문자 보내기</h1>
     <form id="smsForm">
-      <input type="text" id="to" name="to" placeholder="수신번호 입력 (+821012345678)" required>
+      <input type="text" id="to" name="to" placeholder="수신번호 입력 (+821012345678)" required autocomplete="tel">
       <textarea id="message" name="message" placeholder="메시지를 입력하세요" rows="4" required></textarea>
       <button type="submit" id="sendButton">발송하기</button>
     </form>
   </div>
 </main>
-<div id="toast"></div>
+<div id="toast" role="alert" aria-live="polite"></div>
 
 <script>
-const form = document.getElementById('smsForm');
-const sendButton = document.getElementById('sendButton');
-const toast = document.getElementById('toast');
+(function() {
+  'use strict';
+  
+  // Cache DOM elements
+  const form = document.getElementById('smsForm');
+  const sendButton = document.getElementById('sendButton');
+  const toast = document.getElementById('toast');
+  const toInput = document.getElementById('to');
+  const messageInput = document.getElementById('message');
 
-function showToast(message, success=true) {
-  toast.innerText = message;
-  toast.style.backgroundColor = success ? '#4CAF50' : '#f44336';
-  toast.className = 'show';
-  setTimeout(() => {
-    toast.className = toast.className.replace('show', '');
-  }, 3000);
-}
-
-form.addEventListener('submit', async (e) => {
-  e.preventDefault();
-
-  const to = document.getElementById('to').value;
-  const message = document.getElementById('message').value;
-
-  sendButton.disabled = true;
-  sendButton.innerText = '발송 중...';
-
-  try {
-    const response = await fetch('/send-sms', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to, message })
-    });
-    const data = await response.json();
-
-    if (data.success) {
-      showToast('✅ 문자 발송 성공!', true);
-      form.reset();
-    } else {
-      showToast('❌ 문자 발송 실패: ' + data.error, false);
+  // Optimized toast function with better performance
+  function showToast(message, success = true) {
+    toast.textContent = message;
+    toast.style.backgroundColor = success ? '#28a745' : '#dc3545';
+    toast.classList.add('show');
+    
+    // Clear any existing timeout
+    if (toast.timeoutId) {
+      clearTimeout(toast.timeoutId);
     }
-  } catch (err) {
-    showToast('❌ 에러 발생', false);
+    
+    toast.timeoutId = setTimeout(() => {
+      toast.classList.remove('show');
+    }, 3000);
   }
 
-  sendButton.disabled = false;
-  sendButton.innerText = '발송하기';
-});
+  // Debounced input validation
+  let validationTimeout;
+  function validatePhone(value) {
+    clearTimeout(validationTimeout);
+    validationTimeout = setTimeout(() => {
+      const phoneRegex = /^\+?\d{10,15}$/;
+      if (value && !phoneRegex.test(value.replace(/\s+/g, ''))) {
+        toInput.setCustomValidity('올바른 전화번호 형식을 입력하세요');
+      } else {
+        toInput.setCustomValidity('');
+      }
+    }, 300);
+  }
+
+  // Input event listeners
+  toInput.addEventListener('input', (e) => validatePhone(e.target.value));
+  
+  // Character counter for message
+  messageInput.addEventListener('input', (e) => {
+    const length = e.target.value.length;
+    const maxLength = 1000; // SMS length limit
+    if (length > maxLength) {
+      e.target.value = e.target.value.substring(0, maxLength);
+    }
+  });
+
+  // Optimized form submission with better error handling
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const to = toInput.value.trim();
+    const message = messageInput.value.trim();
+
+    if (!to || !message) {
+      showToast('❌ 모든 필드를 입력해주세요', false);
+      return;
+    }
+
+    // Update button state
+    sendButton.disabled = true;
+    sendButton.textContent = '발송 중...';
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout
+
+      const response = await fetch('/send-sms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to, message }),
+        signal: controller.signal
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const data = await response.json();
+
+      if (data.success) {
+        showToast('✅ 문자 발송 성공!', true);
+        form.reset();
+      } else {
+        showToast('❌ 문자 발송 실패: ' + (data.error || '알 수 없는 오류'), false);
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        showToast('❌ 요청 시간 초과', false);
+      } else {
+        showToast('❌ 네트워크 오류가 발생했습니다', false);
+        console.error('SMS send error:', err);
+      }
+    } finally {
+      sendButton.disabled = false;
+      sendButton.textContent = '발송하기';
+    }
+  });
+
+  // Prefetch the SMS endpoint on page load for faster subsequent requests
+  if ('requestIdleCallback' in window) {
+    requestIdleCallback(() => {
+      fetch('/send-sms', { method: 'HEAD' }).catch(() => {});
+    });
+  }
+})();
 </script>
 </body>
 </html>
