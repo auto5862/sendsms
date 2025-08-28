@@ -62,6 +62,7 @@ except ImportError:
     print("❌ OpenCV 라이브러리 없음")
 
 import requests
+from PIL import Image, ImageTk
 
 # AI 제거 플래그
 OPENAI_AVAILABLE = False
@@ -127,31 +128,11 @@ def read_card_ocr(x, y):
             from collections import Counter
             most_common = Counter(results).most_common(1)
             return most_common[0][0]
-        return estimate_card_by_color(img)
+        # 결과가 없으면 추정/랜덤을 사용하지 않고 None 반환
+        return None
     except:
         pass
     return None
-
-
-def estimate_card_by_color(img):
-    try:
-        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-        red_lower1 = np.array([0, 50, 50])
-        red_upper1 = np.array([10, 255, 255])
-        red_lower2 = np.array([170, 50, 50])
-        red_upper2 = np.array([180, 255, 255])
-        red_mask1 = cv2.inRange(hsv, red_lower1, red_upper1)
-        red_mask2 = cv2.inRange(hsv, red_lower2, red_upper2)
-        red_mask = red_mask1 + red_mask2
-        black_mask = cv2.inRange(hsv, np.array([0, 0, 0]), np.array([180, 255, 80]))
-        red_pixels = cv2.countNonZero(red_mask)
-        black_pixels = cv2.countNonZero(black_mask)
-        if red_pixels > black_pixels:
-            return random.choice(['7', '8', '9'])
-        else:
-            return random.choice(['4', '5', '6'])
-    except:
-        return random.choice(['A', '5', '8'])
 
 
 def detect_result_by_color(region):
@@ -281,7 +262,8 @@ def analyze_roadmap_pattern(pattern):
             return {'type': 'player_trend', 'strength': p_count - b_count, 'next_prediction': 'B', 'pattern_desc': f'플레이어{p_count}회우세'}
         elif b_count > p_count + 1:
             return {'type': 'banker_trend', 'strength': b_count - p_count, 'next_prediction': 'P', 'pattern_desc': f'뱅커{b_count}회우세'}
-        return {'type': 'random', 'strength': 0, 'next_prediction': 'B', 'pattern_desc': '무작위패턴'}
+        # 무작위 상황에서는 예측을 제공하지 않음
+        return {'type': 'random', 'strength': 0, 'next_prediction': None, 'pattern_desc': '무작위패턴'}
     except Exception:
         return {'type': 'error', 'strength': 0, 'next_prediction': 'B'}
 
@@ -376,7 +358,8 @@ class RoadmapReader:
                     total_strength += strength
                     reasoning_parts.append(f"{roadmap_name}:{pattern_desc}")
             if not predictions:
-                return {'prediction': 'banker', 'confidence': 0.5, 'reasoning': '로드맵데이터부족'}
+                # 데이터 부족 시 예측하지 않음
+                return {'prediction': None, 'confidence': 0.5, 'reasoning': '로드맵데이터부족'}
             vote_scores = {'player': 0, 'banker': 0, 'tie': 0}
             for pred in predictions:
                 prediction = pred['prediction'].lower()
@@ -528,11 +511,8 @@ class RoadmapAnalyzer:
                 'cockroach_pig': [],
                 'bead_plate': []
             }
-            roadmap_data['prediction'] = {
-                'bet_type': 'banker',
-                'confidence': 0.6,
-                'reasoning': ['기본전략']
-            }
+            # 더미 예측 제거: 실제 분석 없으면 예측 제공하지 않음
+            roadmap_data['prediction'] = None
             self.last_analysis = roadmap_data
             print("✅ 로드맵 분석 완료")
             return roadmap_data
@@ -1007,27 +987,25 @@ class BaccaratInfiniteSystem:
                         think_time = random.uniform(0.3, 0.8)
                         self.safe_log(f"🤔 빠른 분석 중... ({think_time:.1f}초)", '#ffaa00')
                         time.sleep(think_time)
-                        prediction_data = {'prediction': 'banker', 'confidence': 0.6, 'reasoning': '기본예측'}
-                        if self.roadmap_analyzer is None:
-                            try:
-                                self.roadmap_analyzer = RoadmapAnalyzer()
-                            except:
-                                self.roadmap_analyzer = self.roadmap_reader
+                        # 가짜 기본예측 제거: 로드맵 실제 데이터로만 결정
+                        prediction = None
+                        confidence = 0.0
+                        reasoning = ''
                         try:
-                            roadmap_analysis = self.roadmap_analyzer.read_complete_roadmap()
-                        except:
-                            roadmap_analysis = {}
-                        prediction = prediction_data['prediction']
-                        confidence = prediction_data.get('confidence', 0.5)
-                        reasoning = prediction_data.get('reasoning', '')
-                        if roadmap_analysis and roadmap_analysis.get('prediction'):
-                            roadmap_pred = roadmap_analysis.get('prediction', {})
-                            roadmap_conf = roadmap_pred.get('confidence', 0.5)
-                            if roadmap_conf > confidence:
-                                prediction = roadmap_pred.get('bet_type', prediction)
-                                confidence = roadmap_conf
-                                rs = roadmap_pred.get('reasoning', [])
-                                reasoning = f"로드맵: {', '.join(rs) if isinstance(rs, list) else rs}"
+                            roadmap_data = self.roadmap_reader.read_all_roadmaps(self.config)
+                            comp = self.roadmap_reader.get_comprehensive_prediction(roadmap_data)
+                            prediction = comp.get('prediction')
+                            confidence = comp.get('confidence', 0.0)
+                            reasoning = comp.get('reasoning', '')
+                        except Exception:
+                            prediction = None
+                            confidence = 0.0
+                            reasoning = '로드맵없음'
+
+                        # 예측이 없으면 베팅 건너뜀
+                        if not prediction:
+                            self.safe_log("📵 신뢰 가능한 예측 없음 - 이번 라운드 베팅 스킵", '#ffaa00')
+                            continue
                         amount = self.calculate_bet_amount()
                         self.safe_log(f"🤖 최종 예측: {prediction}", '#ffffff')
                         self.safe_log(f"📊 분석 근거: {reasoning}", '#aaaaaa')
@@ -1200,6 +1178,8 @@ class BaccaratInfiniteSystem:
 
     def read_card_with_suit(self, x, y, screenshot=None):
         try:
+            if not OCR_AVAILABLE:
+                return None
             if screenshot is None:
                 screenshot = pyautogui.screenshot()
             left = max(0, x - 40)
